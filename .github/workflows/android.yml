@@ -41,7 +41,7 @@ jobs:
 
       - name: Repair Gradle Files
         run: |
-          SETTINGS=$(find /tmp/keysha \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
+          SETTINGS=$(find /tmp/keysha -name settings.gradle | head -n 1)
           if [ -z "$SETTINGS" ]; then
             echo "settings.gradle tidak ditemukan"
             exit 1
@@ -49,6 +49,23 @@ jobs:
 
           PROJECT_DIR=$(dirname "$SETTINGS")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          python3 - "$PROJECT_DIR" <<'PY'
+          import os
+          import sys
+
+          root = sys.argv[1]
+          for current, dirs, files in os.walk(root):
+              for name in files:
+                  if name.endswith((".gradle", ".gradle.kts")):
+                      path = os.path.join(current, name)
+                      with open(path, "r", encoding="utf-8") as f:
+                          content = f.read()
+                      content = content.replace("\\n", "\n").replace("\\t", "\t")
+                      with open(path, "w", encoding="utf-8") as f:
+                          f.write(content)
+                      print("Repaired:", path)
+          PY
 
           cat > "$PROJECT_DIR/settings.gradle" <<'EOF'
           pluginManagement {
