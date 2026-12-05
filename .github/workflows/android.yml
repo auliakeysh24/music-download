@@ -25,18 +25,38 @@ jobs:
         with:
           gradle-version: 8.9
 
-      - name: Extract Android Project
+      - name: Find and Extract Project
         run: |
-          mkdir -p android
-          unzip -o Keysha-Aulia-Android-Project.zip -d android
+          ZIP_FILE=$(find . -type f -iname '*.zip' -not -path './.git/*' -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ZIP proyek tidak ditemukan!"
+            find . -maxdepth 4 -type f
+            exit 1
+          fi
+
+          mkdir -p /tmp/keysha
+          unzip -o "$ZIP_FILE" -d /tmp/keysha
 
       - name: Build APK
         run: |
-          cd android
+          SETTINGS=$(find /tmp/keysha -name settings.gradle -o -name settings.gradle.kts | head -n 1)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "settings.gradle tidak ditemukan!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          cd "$PROJECT_DIR"
           gradle assembleDebug
+
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          cp "$APK" "$GITHUB_WORKSPACE/output/Keysha-Aulia.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Keysha-Aulia-APK
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: output/Keysha-Aulia.apk
