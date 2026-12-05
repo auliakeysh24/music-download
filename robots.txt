@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://auliakeysh24.github.io/music-download/sitemap.xml
