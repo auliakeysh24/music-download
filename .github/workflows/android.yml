@@ -1,9 +1,11 @@
-name: Build Keysha Aulia APK
+
+name: Build KA File Manager
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -20,255 +22,53 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.9
-
-      - name: Extract Existing Project ZIP
+      - name: Find and extract project ZIP
         run: |
-          ZIP_FILE=$(find . -type f -iname 'Keysha-Aulia-Android-Project.zip' -not -path './.git/*' | head -n 1)
-          if [ -z "$ZIP_FILE" ]; then
-            echo "Keysha-Aulia-Android-Project.zip tidak ditemukan"
+          ZIP=$(find android -name "KA-File-Manager.zip" -print -quit)
+          if [ -z "$ZIP" ]; then
+            echo "ZIP project tidak ditemukan"
             exit 1
           fi
-          mkdir -p /tmp/keysha
-          unzip -oq "$ZIP_FILE" -d /tmp/keysha
-          SETTINGS=$(find /tmp/keysha -name settings.gradle | head -n 1)
-          if [ -z "$SETTINGS" ]; then echo "settings.gradle tidak ditemukan"; exit 1; fi
-          PROJECT_DIR=$(dirname "$SETTINGS")
+          mkdir extracted
+          unzip -q "$ZIP" -d extracted
+          PROJECT_DIR=$(dirname "$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)")
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "File settings.gradle tidak ditemukan"
+            exit 1
+          fi
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project: $PROJECT_DIR"
-
-      - name: Repair Gradle Files
-        run: |
-          python3 - "$PROJECT_DIR" <<'PY'
-          import os, sys
-          root = sys.argv[1]
-          for current, dirs, files in os.walk(root):
-              for name in files:
-                  if name.endswith((".gradle", ".gradle.kts")):
-                      path = os.path.join(current, name)
-                      try:
-                          content = open(path, encoding="utf-8").read()
-                          content = content.replace("\\n", "\n").replace("\\t", "\t")
-                          open(path, "w", encoding="utf-8").write(content)
-                      except Exception as e:
-                          print("Skip", path, e)
-          PY
-          cat > "$PROJECT_DIR/settings.gradle" <<'EOF'
-          pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories { google(); mavenCentral() }
-          }
-          rootProject.name = "KeyshaAulia"
-          include(":app")
-          EOF
-          printf '%s\n' 'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' 'android.useAndroidX=true' > "$PROJECT_DIR/gradle.properties"
-
-      - name: Restore Background, Offline Preview, Download and App Icon
-        run: |
-          python3 - "$PROJECT_DIR" <<'PY'
-          import os, sys, re
-          root = sys.argv[1]
-          main = os.path.join(root, "app/src/main")
-          assets = os.path.join(main, "assets")
-          html_path = os.path.join(assets, "index.html")
-          html = open(html_path, encoding="utf-8").read()
-
-          # Background image is bundled in assets, so it remains available offline.
-          old_bg = '''  background:
-              radial-gradient(circle at 15% 10%, #414d83, transparent 40%),
-              radial-gradient(circle at 90% 90%, #594078, transparent 40%),
-              #10121d;'''
-          new_bg = '''  background-color: #10121d;
-              background-image: linear-gradient(rgba(8,12,35,.48), rgba(8,12,35,.62)), url("background.jpg");
-              background-position: center center;
-              background-size: cover;
-              background-attachment: fixed;'''
-          if old_bg in html:
-              html = html.replace(old_bg, new_bg, 1)
-          else:
-              html = re.sub(r'background:\s*radial-gradient\(circle at 15% 10%,.*?#10121d;', new_bg, html, count=1, flags=re.S)
-
-          # Preview continues to use the MP3 files bundled inside the APK.
-          # Only the download anchors point to the online GitHub Pages copies.
-          songs = [
-              ("Safe%20in%20Your%20Grace.mp3", "Safe in Your Grace.mp3"),
-              ("Alya%20Yang%20Ku%20Cinta.mp3", "Alya Yang Ku Cinta.mp3"),
-              ("Mari%20Bersholawat.mp3", "Mari Bersholawat.mp3"),
-              ("Senyum%20Dinda.mp3", "Senyum Dinda.mp3"),
-          ]
-          for encoded, filename in songs:
-              html = html.replace('href="./' + encoded + '"', 'href="https://auliakeysh24.github.io/music-download/' + encoded + '"')
-          open(html_path, "w", encoding="utf-8").write(html)
-          PY
-
-          mkdir -p "$PROJECT_DIR/app/src/main/java/com/keyshaaulia/music"
-          cat > "$PROJECT_DIR/app/src/main/java/com/keyshaaulia/music/MainActivity.java" <<'JAVA'
-          package com.keyshaaulia.music;
-
-          import android.Manifest;
-          import android.app.Activity;
-          import android.app.DownloadManager;
-          import android.content.Context;
-          import android.content.pm.PackageManager;
-          import android.net.Uri;
-          import android.os.Build;
-          import android.os.Bundle;
-          import android.os.Environment;
-          import android.webkit.DownloadListener;
-          import android.webkit.URLUtil;
-          import android.webkit.WebChromeClient;
-          import android.webkit.WebSettings;
-          import android.webkit.WebView;
-          import android.webkit.WebViewClient;
-          import android.widget.Toast;
-
-          public class MainActivity extends Activity {
-              private WebView webView;
-              private String pendingUrl;
-              private String pendingMime;
-              private String pendingDisposition;
-              private static final int STORAGE_PERMISSION_REQUEST = 41;
-
-              @Override
-              protected void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-                  webView = new WebView(this);
-                  WebSettings settings = webView.getSettings();
-                  settings.setJavaScriptEnabled(true);
-                  settings.setDomStorageEnabled(true);
-                  settings.setAllowFileAccess(true);
-                  settings.setAllowContentAccess(true);
-                  settings.setMediaPlaybackRequiresUserGesture(false);
-                  webView.setWebViewClient(new WebViewClient());
-                  webView.setWebChromeClient(new WebChromeClient());
-                  webView.setDownloadListener(new DownloadListener() {
-                      @Override
-                      public void onDownloadStart(String url, String userAgent,
-                              String contentDisposition, String mimetype, long contentLength) {
-                          if (url != null && (url.startsWith("https://") || url.startsWith("http://"))) {
-                              pendingUrl = url;
-                              pendingMime = mimetype;
-                              pendingDisposition = contentDisposition;
-                              if (Build.VERSION.SDK_INT <= 28 &&
-                                      checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                                      != PackageManager.PERMISSION_GRANTED) {
-                                  requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, STORAGE_PERMISSION_REQUEST);
-                              } else {
-                                  startDownload();
-                              }
-                          } else {
-                              Toast.makeText(MainActivity.this, "Download membutuhkan koneksi internet", Toast.LENGTH_LONG).show();
-                          }
-                      }
-                  });
-                  setContentView(webView);
-                  webView.loadUrl("file:///android_asset/index.html");
-              }
-
-              private void startDownload() {
-                  if (pendingUrl == null) return;
-                  try {
-                      String fileName = URLUtil.guessFileName(pendingUrl, pendingDisposition, pendingMime);
-                      DownloadManager.Request request = new DownloadManager.Request(Uri.parse(pendingUrl));
-                      request.setTitle(fileName);
-                      request.setDescription("Mengunduh musik - Keysha Aulia");
-                      request.setMimeType(pendingMime == null ? "audio/mpeg" : pendingMime);
-                      request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                      request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
-                      request.setAllowedOverMetered(true);
-                      request.setAllowedOverRoaming(true);
-                      DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-                      manager.enqueue(request);
-                      Toast.makeText(this, "Download dimulai. Cek folder Download.", Toast.LENGTH_LONG).show();
-                  } catch (Exception e) {
-                      Toast.makeText(this, "Download gagal: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                  }
-                  pendingUrl = null;
-              }
-
-              @Override
-              public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-                  super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-                  if (requestCode == STORAGE_PERMISSION_REQUEST) {
-                      if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                          startDownload();
-                      } else {
-                          Toast.makeText(this, "Izin penyimpanan diperlukan untuk mengunduh", Toast.LENGTH_LONG).show();
-                      }
-                  }
-              }
-
-              @Override
-              public void onBackPressed() {
-                  if (webView != null && webView.canGoBack()) webView.goBack();
-                  else super.onBackPressed();
-              }
-          }
-          JAVA
-
-          cat > "$PROJECT_DIR/app/src/main/AndroidManifest.xml" <<'XML'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
-              <application
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:label="Keysha Aulia"
-                  android:icon="@drawable/ic_launcher"
-                  android:usesCleartextTraffic="true"
-                  android:hardwareAccelerated="true">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:screenOrientation="unspecified">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          XML
-
-          mkdir -p "$PROJECT_DIR/app/src/main/res/drawable"
-          cat > "$PROJECT_DIR/app/src/main/res/drawable/ic_launcher.xml" <<'XML'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="108dp" android:height="108dp"
-              android:viewportWidth="108" android:viewportHeight="108">
-              <path android:fillColor="#202653" android:pathData="M0,0h108v108h-108z" />
-              <path android:fillColor="#7B8CFF" android:pathData="M54,12 C77.2,12 96,30.8 96,54 C96,77.2 77.2,96 54,96 C30.8,96 12,77.2 12,54 C12,30.8 30.8,12 54,12 Z" />
-              <path android:fillColor="#FFFFFF" android:pathData="M65,25v39.5c0,8.5 -6.5,14.5 -15,14.5c-6.5,0 -11,-3.5 -11,-9c0,-6 5.5,-10 13,-10c2.5,0 4.5,0.5 6,1.5V37l23,-5v26.5c0,8.5 -6.5,14.5 -15,14.5c-2,0 -4,-0.5 -5.5,-1.2c4.5,-2.5 7.5,-6.5 7.5,-12V25z" />
-              <path android:fillColor="#B9F2FF" android:pathData="M20,20m-3,0a3,3 0,1 0,6 0a3,3 0,1 0,-6 0" />
-              <path android:fillColor="#B9F2FF" android:pathData="M87,82m-2.5,0a2.5,2.5 0,1 0,5 0a2.5,2.5 0,1 0,-5 0" />
-          </vector>
-          XML
-
-          echo "Patch selesai. File background dan MP3 lokal tetap dibundel di APK."
 
       - name: Build APK
         run: |
           cd "$PROJECT_DIR"
-          gradle --no-daemon assembleDebug
+          if [ ! -f gradlew ]; then
+            echo "Gradle wrapper tidak ditemukan"
+            exit 1
+          fi
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
-      - name: Verify APK
+      - name: Find APK
         run: |
-          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK"
-          unzip -t "$APK"
-          ls -lh "$APK"
+          APK=$(find "$PROJECT_DIR" -path "*/build/outputs/apk/*/*.apk" -type f -print -quit)
+          if [ -z "$APK" ]; then
+            echo "APK tidak ditemukan"
+            exit 1
+          fi
+          echo "APK=$APK" >> "$GITHUB_ENV"
 
-      - name: Publish APK
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KA-File-Manager-APK
+          path: ${{ env.APK }}
+
+      - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: keysha-apk-${{ github.run_number }}
-          name: Keysha Aulia APK Build ${{ github.run_number }}
-          files: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
-          fail_on_unmatched_files: true
+          tag_name: build-${{ github.run_number }}
+          name: KA File Manager Build ${{ github.run_number }}
+          files: ${{ env.APK }}
+          generate_release_notes: true
