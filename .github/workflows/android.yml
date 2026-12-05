@@ -27,29 +27,54 @@ jobs:
 
       - name: Extract Project
         run: |
-          ZIP_FILE=$(find . -type f -iname '*.zip' -not -path './.git/*' | head -n 1)
+          ZIP_FILE=$(find . -type f -iname '*Keysha*Aulia*.zip' -not -path './.git/*' | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            ZIP_FILE=$(find . -maxdepth 2 -type f -iname '*.zip' -not -path './.git/*' | head -n 1)
+          fi
           if [ -z "$ZIP_FILE" ]; then
             echo "ZIP proyek tidak ditemukan"
             exit 1
           fi
+          echo "ZIP ditemukan: $ZIP_FILE"
           mkdir -p /tmp/keysha
           unzip -o "$ZIP_FILE" -d /tmp/keysha
 
-      - name: Prepare Gradle
+      - name: Repair Gradle Files
         run: |
           SETTINGS=$(find /tmp/keysha \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
           if [ -z "$SETTINGS" ]; then
             echo "settings.gradle tidak ditemukan"
             exit 1
           fi
+
           PROJECT_DIR=$(dirname "$SETTINGS")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          if [ -f "$PROJECT_DIR/gradle.properties" ]; then
-            sed -i '/^org.gradle.jvmargs=/d' "$PROJECT_DIR/gradle.properties"
-            sed -i '/^android.useAndroidX=/d' "$PROJECT_DIR/gradle.properties"
-          fi
-          echo 'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' >> "$PROJECT_DIR/gradle.properties"
-          echo 'android.useAndroidX=true' >> "$PROJECT_DIR/gradle.properties"
+
+          cat > "$PROJECT_DIR/settings.gradle" <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "KeyshaAulia"
+          include(":app")
+          EOF
+
+          printf '%s\n' \
+            'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' \
+            'android.useAndroidX=true' \
+            > "$PROJECT_DIR/gradle.properties"
 
       - name: Build APK
         run: |
