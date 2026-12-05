@@ -25,38 +25,39 @@ jobs:
         with:
           gradle-version: 8.9
 
-      - name: Find and Extract Project
+      - name: Extract Project
         run: |
-          ZIP_FILE=$(find . -type f -iname '*.zip' -not -path './.git/*' -print -quit)
-
+          ZIP_FILE=$(find . -type f -iname '*.zip' -not -path './.git/*' | head -n 1)
           if [ -z "$ZIP_FILE" ]; then
-            echo "ZIP proyek tidak ditemukan!"
-            find . -maxdepth 4 -type f
+            echo "ZIP proyek tidak ditemukan"
             exit 1
           fi
-
           mkdir -p /tmp/keysha
           unzip -o "$ZIP_FILE" -d /tmp/keysha
 
-      - name: Build APK
+      - name: Prepare Gradle
         run: |
-          SETTINGS=$(find /tmp/keysha -name settings.gradle -o -name settings.gradle.kts | head -n 1)
-
+          SETTINGS=$(find /tmp/keysha \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
           if [ -z "$SETTINGS" ]; then
-            echo "settings.gradle tidak ditemukan!"
+            echo "settings.gradle tidak ditemukan"
             exit 1
           fi
-
           PROJECT_DIR=$(dirname "$SETTINGS")
-          cd "$PROJECT_DIR"
-          gradle assembleDebug
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          if [ -f "$PROJECT_DIR/gradle.properties" ]; then
+            sed -i '/^org.gradle.jvmargs=/d' "$PROJECT_DIR/gradle.properties"
+            sed -i '/^android.useAndroidX=/d' "$PROJECT_DIR/gradle.properties"
+          fi
+          echo 'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' >> "$PROJECT_DIR/gradle.properties"
+          echo 'android.useAndroidX=true' >> "$PROJECT_DIR/gradle.properties"
 
-          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
-          mkdir -p "$GITHUB_WORKSPACE/output"
-          cp "$APK" "$GITHUB_WORKSPACE/output/Keysha-Aulia.apk"
+      - name: Build APK
+        run: |
+          cd "$PROJECT_DIR"
+          gradle --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Keysha-Aulia-APK
-          path: output/Keysha-Aulia.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
